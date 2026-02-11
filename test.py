@@ -10,22 +10,38 @@ try:
 except:
     unittest = None
 
-from test_utils import make_message, make_message_ur
+from test_utils import make_message, make_message_ur, next_data
 
-from ur.bytewords import *
-from ur.utils import crc32_bytes, crc32_int, data_to_hex, bytes_to_int, string_to_bytes, xor_into
+# from ur.bytewords import STYLE_STANDARD, STYLE_URI, STYLE_MINIMAL
+from ur.bytewords.bytewords_decode import BytewordsDecoder
+from ur.bytewords.bytewords_encode import BytewordsEncoder
+from ur.utils import xor_into
 from ur.xoshiro256 import Xoshiro256
-from ur.random_sampler import RandomSampler
-from ur.fountain_utils import shuffled, choose_degree, choose_fragments
+from ur.fountain_utils import choose_degree, choose_fragments
 from ur.fountain_encoder import FountainEncoder, Part
 from ur.fountain_decoder import FountainDecoder
 from ur.ur_encoder import UREncoder
 from ur.ur_decoder import URDecoder
+from ur.crc32 import crc32
+
+
+def data_to_hex(buf):
+    return "".join("{:02x}".format(x) for x in buf)
 
 def check_crc32(input, expected_hex):
-    checksum = crc32_int(bytes(input, 'utf8'))
+    checksum = crc32(bytes(input, 'utf8'))
     hex = '{:x}'.format(checksum)
     return hex == expected_hex
+
+def get_fragments(message, fragment_len):
+    fragments = []
+    msg_len = len(message)
+    for i in range(0, msg_len, fragment_len):
+        frag = bytearray(fragment_len)
+        end = min(i + fragment_len, msg_len)
+        frag[: end - i] = message[i:end]
+        fragments.append(frag)
+    return fragments
 
 if unittest == None:
     BaseClass = object
@@ -50,26 +66,24 @@ class TestUR(BaseClass):
         assert check_crc32("Wolf", "598c84dc")
 
     def test_bytewords_1(self):
-        input = bytes([0, 1, 2, 128, 255])
-        assert(Bytewords.encode(Bytewords_Style_standard, input) == "able acid also lava zoom jade need echo taxi")
-        assert(Bytewords.encode(Bytewords_Style_uri, input) == "able-acid-also-lava-zoom-jade-need-echo-taxi")
-        assert(Bytewords.encode(Bytewords_Style_minimal, input) == "aeadaolazmjendeoti")
+        input = bytearray([0, 1, 2, 128, 255])
+        # assert(BytewordsEncoder.encode(STYLE_STANDARD, input) == "able acid also lava zoom jade need echo taxi")
+        # assert(BytewordsEncoder.encode(STYLE_URI, input) == "able-acid-also-lava-zoom-jade-need-echo-taxi")
+        assert(BytewordsEncoder.encode(input) == "AEADAOLAZMJENDEOTI")
 
-        assert(Bytewords.decode(Bytewords_Style_standard, "able acid also lava zoom jade need echo taxi") == input)
-        assert(Bytewords.decode(Bytewords_Style_uri, "able-acid-also-lava-zoom-jade-need-echo-taxi") == input)
-        assert(Bytewords.decode(Bytewords_Style_minimal, "aeadaolazmjendeoti") == input)
+        # assert(BytewordsDecoder.decode(STYLE_STANDARD, "ABLE acid also lava zoom jade need echo taxi") == input)
+        # assert(BytewordsDecoder.decode(STYLE_URI, "able-ACID-also-lava-zoom-jade-need-echo-taxi") == input)
+        assert(BytewordsDecoder.decode("AEadaolazmjendeoTI") == input)
 
         # bad checksum
-        self.assertRaises(ValueError, lambda: Bytewords.decode(Bytewords_Style_standard, "able acid also lava zoom jade need echo wolf"))
+        # self.assertRaises(ValueError, lambda: BytewordsDecoder.decode(STYLE_STANDARD, "able acid also lava zoom jade need echo wolf"))
+        # self.assertRaises(ValueError, lambda: BytewordsDecoder.decode(STYLE_URI, "able-acid-also-lava-zoom-jade-need-echo-wolf"))
 
-        self.assertRaises(ValueError, lambda: Bytewords.decode(Bytewords_Style_uri, "able-acid-also-lava-zoom-jade-need-echo-wolf"))
-
-        self.assertRaises(ValueError, lambda: Bytewords.decode(Bytewords_Style_minimal, "aeadaolazmjendeowf"))
+        self.assertRaises(ValueError, lambda: BytewordsDecoder.decode("AEADAOLAZMJENDEOWF"))
 
         # too short
-        self.assertRaises(ValueError, lambda: Bytewords.decode(Bytewords_Style_standard, "wolf"))
-        
-        self.assertRaises(ValueError, lambda: Bytewords.decode(Bytewords_Style_standard, ""))
+        # self.assertRaises(ValueError, lambda: BytewordsDecoder.decode(STYLE_STANDARD, "wolf"))
+        # self.assertRaises(ValueError, lambda: BytewordsDecoder.decode(STYLE_STANDARD, ""))
 
     def test_bytewords_2(self):
         input = bytes([
@@ -106,14 +120,14 @@ class TestUR(BaseClass):
             "fhecwzonnbmhcybtgwwelpflgmfezeonledtgocs" + \
             "fzhycypf"
 
-        assert(Bytewords.encode(Bytewords_Style_standard, input) == encoded)
-        assert(Bytewords.encode(Bytewords_Style_minimal, input) == encoded_minimal)
-        assert(Bytewords.decode(Bytewords_Style_standard, encoded) == input)
-        assert(Bytewords.decode(Bytewords_Style_minimal, encoded_minimal) == input)
+        # assert(BytewordsEncoder.encode(STYLE_STANDARD, input) == encoded)
+        assert(BytewordsEncoder.encode(input) == encoded_minimal.upper())
+        # assert(BytewordsDecoder.decode(STYLE_STANDARD, encoded) == input)
+        assert(BytewordsDecoder.decode(encoded_minimal) == input)
 
 
     def test_rng_1(self):
-        rng = Xoshiro256.from_string("Wolf")
+        rng = Xoshiro256.from_bytes(b"Wolf")
         numbers = []
         for i in range(100):
             numbers.append(rng.next() % 100)
@@ -121,18 +135,18 @@ class TestUR(BaseClass):
         expected_numbers = [42, 81, 85, 8, 82, 84, 76, 73, 70, 88, 2, 74, 40, 48, 77, 54, 88, 7, 5, 88, 37, 25, 82, 13, 69, 59, 30, 39, 11, 82, 19, 99, 45, 87, 30, 15, 32, 22, 89, 44, 92, 77, 29, 78, 4, 92, 44, 68, 92, 69, 1, 42, 89, 50, 37, 84, 63, 34, 32, 3, 17, 62, 40, 98, 82, 89, 24, 43, 85, 39, 15, 3, 99, 29, 20, 42, 27, 10, 85, 66, 50, 35, 69, 70, 70, 74, 30, 13, 72, 54, 11, 5, 70, 55, 91, 52, 10, 43, 43, 52]
         assert(numbers == expected_numbers)
 
-    def test_rng_2(self):
-        checksum = bytes_to_int(crc32_bytes(string_to_bytes("Wolf")))
-        rng = Xoshiro256.from_crc32(checksum)
-        numbers  = []
-        for i in range(100):
-            numbers.append(rng.next() % 100)
+    # def test_rng_2(self):
+    #     checksum = bytes_to_int(crc32_bytes(string_to_bytes("Wolf")))
+    #     rng = Xoshiro256.from_crc32(checksum)
+    #     numbers  = []
+    #     for i in range(100):
+    #         numbers.append(rng.next() % 100)
 
-        expected_numbers = [88, 44, 94, 74, 0, 99, 7, 77, 68, 35, 47, 78, 19, 21, 50, 15, 42, 36, 91, 11, 85, 39, 64, 22, 57, 11, 25, 12, 1, 91, 17, 75, 29, 47, 88, 11, 68, 58, 27, 65, 21, 54, 47, 54, 73, 83, 23, 58, 75, 27, 26, 15, 60, 36, 30, 21, 55, 57, 77, 76, 75, 47, 53, 76, 9, 91, 14, 69, 3, 95, 11, 73, 20, 99, 68, 61, 3, 98, 36, 98, 56, 65, 14, 80, 74, 57, 63, 68, 51, 56, 24, 39, 53, 80, 57, 51, 81, 3, 1, 30]
-        assert(numbers == expected_numbers)
+    #     expected_numbers = [88, 44, 94, 74, 0, 99, 7, 77, 68, 35, 47, 78, 19, 21, 50, 15, 42, 36, 91, 11, 85, 39, 64, 22, 57, 11, 25, 12, 1, 91, 17, 75, 29, 47, 88, 11, 68, 58, 27, 65, 21, 54, 47, 54, 73, 83, 23, 58, 75, 27, 26, 15, 60, 36, 30, 21, 55, 57, 77, 76, 75, 47, 53, 76, 9, 91, 14, 69, 3, 95, 11, 73, 20, 99, 68, 61, 3, 98, 36, 98, 56, 65, 14, 80, 74, 57, 63, 68, 51, 56, 24, 39, 53, 80, 57, 51, 81, 3, 1, 30]
+    #     assert(numbers == expected_numbers)
 
     def test_rng_3(self):
-        rng = Xoshiro256.from_string("Wolf")
+        rng = Xoshiro256.from_bytes(b"Wolf")
         numbers = []
         for i in range(100):
             numbers.append(rng.next_int(1, 10))
@@ -144,43 +158,24 @@ class TestUR(BaseClass):
         assert(FountainEncoder.find_nominal_fragment_length(12345, 1005, 1955) == 1764)
         assert(FountainEncoder.find_nominal_fragment_length(12345, 1005, 30000) == 12345)
 
-    def test_random_sampler(self):
-        probs = [ 1, 2, 4, 8 ]
-        sampler = RandomSampler(probs)
-        rng = Xoshiro256.from_string("Wolf")
+    def test_degree_sampler(self):
+        from ur.fountain_utils import _DegreeSamplerCache
+        
+        sampler = _DegreeSamplerCache().get(4)
+        rng = Xoshiro256.from_bytes(b"Wolf")
         samples = []
         f = lambda: rng.next_double()
         for i in range(500):
             samples.append(sampler.next(f))
 
-        expected_samples = [3, 3, 3, 3, 3, 3, 3, 0, 2, 3, 3, 3, 3, 1, 2, 2, 1, 3, 3, 2, 3, 3, 1, 1, 2, 1, 1, 3, 1, 3, 1, 2, 0, 2, 1, 0, 3, 3, 3, 1, 3, 3, 3, 3, 1, 3, 2, 3, 2, 2, 3, 3, 3, 3, 2, 3, 3, 0, 3, 3, 3, 3, 1, 2, 3, 3, 2, 2, 2, 1, 2, 2, 1, 2, 3, 1, 3, 0, 3, 2, 3, 3, 3, 3, 3, 3, 3, 3, 2, 3, 1, 3, 3, 2, 0, 2, 2, 3, 1, 1, 2, 3, 2, 3, 3, 3, 3, 2, 3, 3, 3, 3, 3, 2, 3, 1, 2, 1, 1, 3, 1, 3, 2, 2, 3, 3, 3, 1, 3, 3, 3, 3, 3, 3, 3, 3, 2, 3, 2, 3, 3, 1, 2, 3, 3, 1, 3, 2, 3, 3, 3, 2, 3, 1, 3, 0, 3, 2, 1, 1, 3, 1, 3, 2, 3, 3, 3, 3, 2, 0, 3, 3, 1, 3, 0, 2, 1, 3, 3, 1, 1, 3, 1, 2, 3, 3, 3, 0, 2, 3, 2, 0, 1, 3, 3, 3, 2, 2, 2, 3, 3, 3, 3, 3, 2, 3, 3, 3, 3, 2, 3, 3, 2, 0, 2, 3, 3, 3, 3, 2, 1, 1, 1, 2, 1, 3, 3, 3, 2, 2, 3, 3, 1, 2, 3, 0, 3, 2, 3, 3, 3, 3, 0, 2, 2, 3, 2, 2, 3, 3, 3, 3, 1, 3, 2, 3, 3, 3, 3, 3, 2, 2, 3, 1, 3, 0, 2, 1, 3, 3, 3, 3, 3, 3, 3, 3, 1, 3, 3, 3, 3, 2, 2, 2, 3, 1, 1, 3, 2, 2, 0, 3, 2, 1, 2, 1, 0, 3, 3, 3, 2, 2, 3, 2, 1, 2, 0, 0, 3, 3, 2, 3, 3, 2, 3, 3, 3, 3, 3, 2, 2, 2, 3, 3, 3, 3, 3, 1, 1, 3, 2, 2, 3, 1, 1, 0, 1, 3, 2, 3, 3, 2, 3, 3, 2, 3, 3, 2, 2, 2, 2, 3, 2, 2, 2, 2, 2, 1, 2, 3, 3, 2, 2, 2, 2, 3, 3, 2, 0, 2, 1, 3, 3, 3, 3, 0, 3, 3, 3, 3, 2, 2, 3, 1, 3, 3, 3, 2, 3, 3, 3, 2, 3, 3, 3, 3, 2, 3, 2, 1, 3, 3, 3, 3, 2, 2, 0, 1, 2, 3, 2, 0, 3, 3, 3, 3, 3, 3, 1, 3, 3, 2, 3, 2, 2, 3, 3, 3, 3, 3, 2, 2, 3, 3, 2, 2, 2, 1, 3, 3, 3, 3, 1, 2, 3, 2, 3, 3, 2, 3, 2, 3, 3, 3, 2, 3, 1, 2, 3, 2, 1, 1, 3, 3, 2, 3, 3, 2, 3, 3, 0, 0, 1, 3, 3, 2, 3, 3, 3, 3, 1, 3, 3, 0, 3, 2, 3, 3, 1, 3, 3, 3, 3, 3, 3, 3, 0, 3, 3, 2]
+        expected_samples = [2, 3, 0, 0, 1, 0, 2, 0, 0, 3, 2, 1, 3, 1, 0, 2, 1, 0, 1, 0, 3, 0, 1, 1, 2, 1, 1, 3, 1, 0, 1, 0, 0, 0, 1, 0, 0, 3, 0, 1, 0, 3, 0, 1, 1, 3, 0, 0, 2, 0, 0, 1, 0, 3, 0, 0, 0, 0, 0, 3, 0, 2, 1, 0, 1, 3, 0, 2, 0, 1, 0, 0, 1, 0, 1, 1, 2, 0, 2, 0, 0, 0, 0, 2, 0, 1, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 2, 0, 1, 1, 0, 2, 0, 0, 1, 1, 0, 2, 0, 1, 1, 3, 0, 2, 2, 1, 2, 1, 1, 2, 1, 0, 0, 0, 3, 3, 0, 1, 1, 1, 0, 0, 0, 1, 0, 2, 0, 3, 0, 2, 2, 1, 0, 2, 1, 1, 0, 2, 2, 3, 0, 2, 0, 1, 1, 0, 1, 0, 1, 1, 1, 1, 0, 2, 0, 0, 0, 3, 0, 0, 0, 0, 1, 0, 0, 2, 1, 1, 1, 1, 1, 1, 1, 0, 1, 3, 2, 0, 0, 0, 0, 0, 1, 2, 0, 3, 0, 2, 0, 2, 2, 0, 0, 2, 0, 3, 0, 0, 2, 2, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 2, 3, 0, 2, 0, 2, 1, 2, 0, 0, 1, 0, 3, 0, 2, 0, 0, 0, 0, 3, 2, 0, 3, 0, 0, 0, 1, 2, 0, 3, 0, 3, 3, 3, 0, 0, 1, 1, 2, 0, 0, 1, 0, 2, 2, 0, 0, 1, 0, 2, 1, 0, 3, 1, 3, 0, 0, 2, 0, 1, 1, 0, 2, 0, 0, 1, 0, 1, 0, 1, 0, 0, 3, 0, 2, 0, 3, 2, 1, 2, 0, 0, 0, 0, 0, 3, 0, 0, 2, 0, 2, 1, 0, 2, 0, 0, 3, 3, 0, 2, 3, 1, 1, 0, 2, 2, 1, 1, 1, 0, 1, 2, 2, 3, 0, 2, 0, 2, 2, 0, 0, 0, 0, 0, 0, 0, 2, 2, 0, 0, 0, 1, 2, 0, 1, 0, 0, 2, 2, 3, 0, 2, 0, 2, 1, 1, 0, 1, 3, 0, 0, 3, 1, 0, 0, 0, 3, 1, 1, 3, 0, 2, 3, 0, 3, 2, 0, 3, 1, 0, 0, 3, 0, 1, 0, 0, 1, 3, 0, 2, 0, 1, 2, 0, 0, 0, 3, 3, 2, 0, 2, 0, 1, 1, 0, 0, 1, 0, 0, 0, 3, 2, 0, 3, 0, 0, 0, 3, 0, 0, 2, 1, 0, 0, 1, 1, 1, 2, 0, 0, 0, 1, 0, 3, 0, 0, 1, 1, 0, 0, 1, 2, 3, 0, 1, 1, 0, 0, 0, 0, 3, 2, 1, 0, 0, 0, 1, 1, 0, 2, 3, 0, 0, 3, 1, 0, 2, 0, 1, 0, 0, 1, 1, 2, 0, 1, 0, 0, 0, 0, 0, 3, 0, 2]
         assert(samples == expected_samples)
-
-    def test_shuffle(self):
-        rng = Xoshiro256.from_string("Wolf")
-        values = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-        result = []
-        for i in range(10):
-            result.append(shuffled(values.copy(), rng))
-
-        expectedResult = [
-            [6, 4, 9, 3, 10, 5, 7, 8, 1, 2],
-            [10, 8, 6, 5, 1, 2, 3, 9, 7, 4],
-            [6, 4, 5, 8, 9, 3, 2, 1, 7, 10],
-            [7, 3, 5, 1, 10, 9, 4, 8, 2, 6],
-            [8, 5, 7, 10, 2, 1, 4, 3, 9, 6],
-            [4, 3, 5, 6, 10, 2, 7, 8, 9, 1],
-            [5, 1, 3, 9, 4, 6, 2, 10, 7, 8],
-            [2, 1, 10, 8, 9, 4, 7, 6, 3, 5],
-            [6, 7, 10, 4, 8, 9, 2, 3, 1, 5],
-            [10, 2, 1, 7, 9, 5, 6, 3, 4, 8]
-        ]
-        assert(result == expectedResult)
 
     def test_partition_and_join(self):
         message = make_message(1024)
         fragment_len = FountainEncoder.find_nominal_fragment_length(len(message), 10, 100)
-        fragments = FountainEncoder.partition_message(message, fragment_len)
+        
+        fragments = get_fragments(message, fragment_len)
         fragments_hex = []
         for f in fragments:
             fragments_hex.append(data_to_hex(f))
@@ -206,10 +201,10 @@ class TestUR(BaseClass):
     def test_choose_degree(self):
         message = make_message(1024)
         fragment_len = FountainEncoder.find_nominal_fragment_length(len(message), 10, 100)
-        fragments = FountainEncoder.partition_message(message, fragment_len)
+        fragments = get_fragments(message, fragment_len)
         degrees = []
         for nonce in range(1, 201):
-            part_rng = Xoshiro256.from_string("Wolf-{}".format(nonce))
+            part_rng = Xoshiro256.from_bytes(bytes("Wolf-{}".format(nonce), 'utf-8'))
             degrees.append(choose_degree(len(fragments), part_rng))
 
         expected_degrees = [11, 3, 6, 5, 2, 1, 2, 11, 1, 3, 9, 10, 10, 4, 2, 1, 1, 2, 1, 1, 5, 2, 4, 10, 3, 2, 1, 1, 3, 11, 2, 6, 2, 9, 9, 2, 6, 7, 2, 5, 2, 4, 3, 1, 6, 11, 2, 11, 3, 1, 6, 3, 1, 4, 5, 3, 6, 1, 1, 3, 1, 2, 2, 1, 4, 5, 1, 1, 9, 1, 1, 6, 4, 1, 5, 1, 2, 2, 3, 1, 1, 5, 2, 6, 1, 7, 11, 1, 8, 1, 5, 1, 1, 2, 2, 6, 4, 10, 1, 2, 5, 5, 5, 1, 1, 4, 1, 1, 1, 3, 5, 5, 5, 1, 4, 3, 3, 5, 1, 11, 3, 2, 8, 1, 2, 1, 1, 4, 5, 2, 1, 1, 1, 5, 6, 11, 10, 7, 4, 7, 1, 5, 3, 1, 1, 9, 1, 2, 5, 5, 2, 2, 3, 10, 1, 3, 2, 3, 3, 1, 1, 2, 1, 3, 2, 2, 1, 3, 8, 4, 1, 11, 6, 3, 1, 1, 1, 1, 1, 3, 1, 2, 1, 10, 1, 1, 8, 2, 7, 1, 2, 1, 9, 2, 10, 2, 1, 3, 4, 10]
@@ -217,9 +212,9 @@ class TestUR(BaseClass):
 
     def test_choose_fragments(self):
         message = make_message(1024)
-        checksum = crc32_int(message)
+        checksum = crc32(message)
         fragment_len = FountainEncoder.find_nominal_fragment_length(len(message), 10, 100)
-        fragments = FountainEncoder.partition_message(message, fragment_len)
+        fragments = get_fragments(message, fragment_len)
         fragment_indexes = []
         for seq_num in range(1, 31):
             indexes_set = choose_fragments(seq_num, len(fragments), checksum)
@@ -262,23 +257,39 @@ class TestUR(BaseClass):
         assert(fragment_indexes == expected_fragment_indexes)
 
     def test_xor(self):
-        rng = Xoshiro256.from_string("Wolf")
-        data1 = rng.next_data(10)
+        rng = Xoshiro256.from_bytes(b"Wolf")
+        data1 = next_data(rng, 10)
         assert(data_to_hex(data1) == "916ec65cf77cadf55cd7")
-        data2 = rng.next_data(10)
+        data2 = next_data(rng,10)
         assert(data_to_hex(data2) == "f9cda1a1030026ddd42e")
         data3 = data1[:]
         xor_into(data3, data2)
         assert(data_to_hex(data3) == "68a367fdf47c8b2888f9")
         xor_into(data3, data1)
         assert(data3 == data2)
+        # diff length test
+        t = bytearray(5)
+        s = b'\x01\x02\x03'
+        xor_into(t, s)
+        assert(t == b'\x01\x02\x03\x00\x00')
+
 
     def test_fountain_encoder(self):
         message = make_message(256)
         encoder = FountainEncoder(message, 30)
         parts = []
+
+        def description(part):
+            return "seqNum:{}, seqLen:{}, messageLen:{}, checksum:{}, data:{}".format(
+                part.seq_num,
+                part.seq_len,
+                part.message_len,
+                part.checksum,
+                data_to_hex(part.data),
+            )
+
         for i in range(20):
-            parts.append(encoder.next_part().description())
+            parts.append(description(encoder.next_part()))
 
         expected_parts = [
             "seqNum:1, seqLen:9, messageLen:256, checksum:23570951, data:916ec65cf77cadf55cd7f9cda1a1030026ddd42e905b77adc36e4f2d3c",
@@ -346,9 +357,56 @@ class TestUR(BaseClass):
 
         assert(encoder.seq_len() == generated_parts_count)
 
+    
+    def test_process_mixed_part_non_simple(self):
+        d = FountainDecoder()
+
+        # Fake expected state (normally set by validate_part)
+        d.expected_part_indexes = {0, 1, 2}
+
+        # Create a mixed part: indexes {0,1}
+        p = FountainDecoder.Part(
+            indexes=frozenset({0, 1}),
+            data=bytearray(b'\x01\x02\x03')
+        )
+
+        assert not p.is_simple()
+
+        d.process_mixed_part(p)
+
+        # It should be stored as a mixed part
+        assert p.indexes in d.mixed_parts
+        assert d.mixed_parts[p.indexes] is p
+
+
+    def test_process_mixed_part_reduces_to_simple(self):
+        d = FountainDecoder()
+
+        # Known simple part
+        simple = FountainDecoder.Part(
+            indexes=frozenset({0}),
+            data=bytearray(b'\x01\x02')
+        )
+        d.simple_parts[simple.indexes] = simple
+
+        # Mixed part including that index
+        mixed = FountainDecoder.Part(
+            indexes=frozenset({0, 1}),
+            data=bytearray(b'\x05\x06')
+        )
+
+        d.process_mixed_part(mixed)
+
+        # Reduction should enqueue a simple part
+        assert len(d.queued_parts) == 1
+        reduced = d.queued_parts[0]
+        assert reduced.is_simple()
+        assert reduced.indexes == {1}
+
+
 
     def test_fountain_decoder(self):
-        message_seed = "Wolf"
+        message_seed = b"Wolf"
         message_size = 32767
         max_fragment_len = 1000
 
@@ -364,9 +422,9 @@ class TestUR(BaseClass):
                 break
 
         if decoder.is_success():
-            assert(decoder.result_message() == message)
+            assert(decoder.result == message)
         else:
-            print(decoder.result_error())
+            print(decoder.result)
             assert(False)
 
     def test_fountain_cbor(self):
@@ -378,11 +436,30 @@ class TestUR(BaseClass):
 
     def test_single_part_ur(self):
         ur = make_message_ur(50)
-        encoded = UREncoder.encode(ur)
         expected = "ur:bytes/hdeymejtswhhylkepmykhhtsytsnoyoyaxaedsuttydmmhhpktpmsrjtgwdpfnsboxgwlbaawzuefywkdplrsrjynbvygabwjldapfcsdwkbrkch"
+        expected = expected.upper()
+
+        # ENCODER
+        # without FountainEncoder obj
+        encoded = UREncoder.encode(ur)
         assert(encoded == expected)
+        # with FountainEncoder obj
+        ue = UREncoder(ur, 9999)
+        encoded_2 = ue.next_part()
+        assert(encoded_2 == expected)
+
+        # DECODER
+        # with FountainDecoder obj
+        ud = URDecoder()
+        ud.receive_part(encoded)
+        assert(ud.result == ur)
+        assert(ud.result.type == ur.type)
+        assert(ud.result.cbor == ur.cbor)
+        # without FountainDecoder obj
         decoded = URDecoder.decode(encoded)
         assert(ur == decoded)
+        assert(ur.type == decoded.type)
+        assert(ur.cbor == decoded.cbor)
 
     # Added this test to check GitHub issue #3
     def test_short_crc32(self):
@@ -421,8 +498,78 @@ class TestUR(BaseClass):
             "ur:bytes/19-9/lpbwascfadaxcywenbpljkhdcadekicpaajootjzpsdrbalpeywllbdsnbinaerkurspbncxgslgftvtsrjtksplcpeo",
             "ur:bytes/20-9/lpbbascfadaxcywenbpljkhdcayapmrleeleaxpasfrtrdkncffwjyjzgyetdmlewtkpktgllepfrltataztksmhkbot"
         ]
+        expected_parts = [s.upper() for s in expected_parts]
         assert(parts == expected_parts)
 
+    def test_minimal_cbor_encoder(self):
+        from ur.cbor_lite import CBOREncoder
+
+        # def _encodeNeg(val):
+        #     enc = CBOREncoder()
+        #     size = enc.encodeNegative(val)
+        #     return (size, enc.get_bytes())
+        
+        def _encodeUns(val):
+            enc = CBOREncoder()
+            size = enc.encodeUnsigned(val)
+            return (size, enc.get_bytes())
+        
+        def _encodeBytes(val):
+            enc = CBOREncoder()
+            size = enc.encodeBytes(val)
+            return (size, enc.get_bytes())
+        
+        def _encodeArray(val):
+            enc = CBOREncoder()
+            size = enc.encodeArraySize(val)
+            return (size, enc.get_bytes())
+
+
+        # [ 1-byte initial tag header ] + [ 0 | 1 | 2 | 4 | 8 bytes of payload ]
+        # 3 bytes test (will encode as header + 4)
+        size, val = _encodeUns(0x11170)  # 70000
+
+        expected_cbor = b'\x1a\x00\x01\x11\x70'
+        assert size == len(expected_cbor) # 5
+        assert val == expected_cbor
+
+        # 5 bytes test (will encode as header + 8)
+        size, val = _encodeUns(0x102030405)  # 4328719365
+
+        expected_cbor = b'\x1b\x00\x00\x00\x01\x02\x03\x04\x05'
+        assert size == len(expected_cbor) # 9
+        assert val == expected_cbor
+
+        # various tests
+        # unsigned int
+        assert _encodeUns(0)  == (1, b"\x00")
+        assert _encodeUns(1)  == (1, b"\x01")
+        assert _encodeUns(23) == (1, b"\x17")
+        assert _encodeUns(24) == (2, b"\x18\x18")
+        assert _encodeUns(255) == (2, b"\x18\xff")
+        assert _encodeUns(256) == (3, b"\x19\x01\x00")
+        assert _encodeUns(65535) == (3, b"\x19\xff\xff")
+        assert _encodeUns(65536) == (5, b"\x1a\x00\x01\x00\x00")
+
+        # assert _encodeNeg(-1)  == (1, b"\x20")
+        # assert _encodeNeg(-23) == (1, b"\x36")
+        # assert _encodeNeg(-24) == (1, b"\x37")
+        # assert _encodeNeg(-255) == (2, b"\x38\xfe")
+        # assert _encodeNeg(-256) == (2, b"\x38\xff")
+        # assert _encodeNeg(-65535) == (3, b"\x39\xff\xfe")
+        # assert _encodeNeg(-65536) == (3, b"\x39\xff\xff")
+
+        # byte
+        assert _encodeBytes(b"") == (1, b"\x40")
+        assert _encodeBytes(b"a") == (2, b"\x41a")
+        assert _encodeBytes(b"a" * 23) == (24, b"\x57" + b"a" * 23)
+        assert _encodeBytes(b"a" * 24) == (26, b"\x58\x18" + b"a" * 24)
+
+        # array size
+        assert _encodeArray(0) == (1, b"\x80")
+        assert _encodeArray(23) == (1, b"\x97")
+        assert _encodeArray(24) == (2, b"\x98\x18")
+        
     def test_multipart_ur(self):
         ur = make_message_ur(32767)
         max_fragment_len = 1000
@@ -436,60 +583,200 @@ class TestUR(BaseClass):
                 break
 
         if decoder.is_success():
-            assert(decoder.result == ur)
+            assert(decoder.result.type == ur.type)
+            assert(decoder.result.cbor == ur.cbor)
         else:
             print('{}'.format(decoder.result))
             assert(False)
 
-    def run_tests(self):
-        try:
-            print('test_crc32()')
-            self.test_crc32()
-            print('test_bytewords_1()')
-            self.test_bytewords_1()
-            print('test_bytewords_2()')
-            self.test_bytewords_2()
-            print('test_rng_1()')
-            self.test_rng_1()
-            print('test_rng_2()')
-            self.test_rng_2()
-            print('test_rng_3()')
-            self.test_rng_3()
-            print('test_find_fragment_length()')
-            self.test_find_fragment_length()
-            print('test_random_sampler()')
-            self.test_random_sampler()
-            print('test_shuffle()')
-            self.test_shuffle()
-            print('test_partition_and_join()')
-            self.test_partition_and_join()
-            print('test_choose_degree()')
-            self.test_choose_degree()
-            print('test_choose_fragments()')
-            self.test_choose_fragments()
-            print('test_xor()')
-            self.test_xor()
-            print('test_fountain_encoder()')
-            self.test_fountain_encoder()
-            print('test_fountain_encoder_cbor()')
-            self.test_fountain_encoder_cbor()
-            print('test_fountain_encoder_is_complete()')
-            self.test_fountain_encoder_is_complete()
-            print('test_fountain_decoder()')
-            self.test_fountain_decoder()
-            print('test_fountain_cbor()')
-            self.test_fountain_cbor()
-            print('test_single_part_ur()')
-            self.test_single_part_ur()
-            print('test_ur_encoder()')
-            self.test_ur_encoder()
-            print('test_multipart_ur()')
-            self.test_multipart_ur()
-        except Exception as err:
-            import sys
-            print("Exception: {}".format(err))
-            sys.print_exception(err)
-        print("Testing Complete.")
+    def test_cbor_encode_decode_single(self):
+        from ur.cbor_lite import CBOREncoder, CBORDecoder
+
+        data = make_message(1234, seed=b'Krux')
+
+        # Encode CBOR
+        cbor_enc = CBOREncoder()
+        cbor_enc.encodeBytes(data)
+        encoded = cbor_enc.get_bytes()
+        # print("CBOREncoder")
+        # print(encoded)
+
+        # Decode CBOR
+        cbor_dec = CBORDecoder(encoded)
+        decoded, _ = cbor_dec.decodeBytes()
+        decoded = decoded.tobytes()
+
+        # print("\nCBORDecoder")
+        # print(decoded)
+
+        assert(data == decoded)
+
+    def test_ur_encode_decode_single(self):
+        from ur.cbor_lite import CBOREncoder
+        from ur.ur_decoder import URDecoder
+        from ur.ur_encoder import UREncoder
+        from ur.ur import UR
+
+        data = make_message(4321, seed=b'Krux')
+
+        # Encode CBOR
+        cbor_enc = CBOREncoder()
+        cbor_enc.encodeBytes(data)
+        encoded = cbor_enc.get_bytes()
+        # print("CBOREncoder")
+        # print(encoded)
+
+        ur_obj = UR("bytes", encoded)
+        # print("\nUR:", ur_obj.type, ur_obj.cbor)
+
+        # single-UR
+        ur_encoded_data = UREncoder.encode(ur_obj)
+        # print("\nUREncoder")
+        # print(ur_encoded_data)
+
+        decoded_ur_obj = URDecoder.decode(ur_encoded_data)
+        # print("\nURDecoder")
+        # print(decoded_ur_obj.type, decoded_ur_obj.cbor)
+
+        assert(ur_obj.type == decoded_ur_obj.type)
+        assert(ur_obj.cbor == decoded_ur_obj.cbor)
+
+    def test_ur_encode_decode_multiple(self):
+        from ur.cbor_lite import CBOREncoder
+        from ur.ur_decoder import URDecoder
+        from ur.ur_encoder import UREncoder
+        from ur.ur import UR
+
+        data = make_message(4321, seed=b'Krux')
+
+        # Encode CBOR
+        cbor_enc = CBOREncoder()
+        cbor_enc.encodeBytes(data)
+        encoded = cbor_enc.get_bytes()
+        # print("CBOREncoder")
+        # print(encoded)
+
+        ur_obj = UR("bytes", encoded)
+        # print("\nUR:", ur_obj.type, ur_obj.cbor)
+
+        encoder = UREncoder(ur_obj, 100, 0)
+        decoder = URDecoder()
+        i = 0
+        while True:
+            part = encoder.next_part()
+            # each 3 parts misses 1
+            if i % 3 != 0:
+                decoder.receive_part(part)
+                # print(decoder.fountain_decoder.received_part_indexes, decoder.fountain_decoder.processed_parts_count, decoder.fountain_decoder.expected_part_indexes, decoder.expected_part_count())
+                if(decoder.is_complete()):
+                    break
+            i+=1
+
+        # print("\nMultipart (fountain) encoder/decoder")
+        # print(decoder.result.type, decoder.result.cbor)
+
+        assert ur_obj.type == decoder.result.type
+        assert ur_obj.cbor == decoder.result.cbor
+
+
+    def test_ur_encode_decode_multipart_crypto_psbt(self):
+        from test_utils import UR
+
+        _max = 100
+        data_type = 'crypto-psbt'
+        data = bytearray(b'Y\x04\x06psbt\xff\x01\x00\xfd`\x01\x02\x00\x00\x00\x01\x90ise[\xdb!G\x12%\xfb\xfd\x1c:\xa54\xde=\x1bO\x063\x17\x8a2\xce\xc8\xb3*\x12\x7fc\x00\x00\x00\x00\x00\xfd\xff\xff\xff\x07\xf4\x01\x00\x00\x00\x00\x00\x00"\x00 0\xb4}\xac\x18\x19R\x0c\xc9\x03\xcb\xff/\xcf\xd9\x81\xa8\xdf\xfe\x88\x94y\x07\xb6\xcc_}vf\xbaL\x7fP\x04\x00\x00\x00\x00\x00\x00"\x00 \x00\x13\x8e\xc7}\nGV\xe0\x07\xc4\xa4\x98\x9e\xf7\xcf3\nl&_\xd9\x1f\xc9\x91\xb6\xcasC\xfbo\x19\xf4\x01\x00\x00\x00\x00\x00\x00"\x00 \xbb\xfa\xa7\xb3\x8c\xe5\xc7\xb3\xc2Y\xe5\x89\xb2\x0c\x97ooX\x0c{Y\xc3;j\x81\x87,\n9+u\t\xf4\x01\x00\x00\x00\x00\x00\x00"\x00 q\x02%\\\xafX\xa41\x03\xbbIY\xa1\xe5\r\tJ\x83b\x84\x96\x1fyz+\x95y]\xd41\xfb\x1f\xf4\x01\x00\x00\x00\x00\x00\x00"\x00 \xb82\xad\xf3\xb9\xea\xd2\x80\xdbms-\\\xf4\xd5\xf7\x1aH\xae\xe9\xbe;w\xb8@\x06\xce\x10g\x9eE(\xf4\x01\x00\x00\x00\x00\x00\x00"\x00 \xb42\xd77p?a[>P\xc5\x8d4F\xe2\x97X\x96\xd2\x95)W\xd1\xae\xf5\xb3O\x14\xcf.\x1f\xca\xf4\x01\x00\x00\x00\x00\x00\x00"\x00 \xfdD\xdc0\xb4z\x08K\xe1\x87\xf1\xaf~\xca~?)\xc9\xf1\x92nS\xb4mP\x06\xd7Y81y4G\xb8\x01\x00O\x01\x045\x87\xcf\x04}\xdd\x07`\x80\x00\x00\x02\xb4_\xb8o)\xa0\xd2\x19\xe1q\xc1\xf4\xfb\x1d\x1d4!^B\xc2\xe0d3\x97\xffL\x9a\x19\xf4\xc3\xb0\x9c\x03\x9c\xe4\xb9\x9a\x8e\x8b\xf5\xcc\xff\xa9\x92\xd07\xe0SKQ\xe3\xf5\x86\x90\xfa \xd4\x1f\xf4<\xf37s\x9c\x10\x14\xe6P"\x990\x00\x00\x80\x01\x00\x00\x80\x00\x00\x00\x80\x02\x00\x00\x80O\x01\x045\x87\xcf\x04\x81\xf9\xee\xcb\x80\x00\x00\x02Z\xc2\x8d\x17\x94&\xa5&E\x95\x85\xd0\xe4\xf4Z\x1d\xa3\xfd\xb8\x06N\xa8\xf9\x8b\x91\xb3\xfd\x02,\xa6\x0e\xdc\x02w\x99\x9fjA{Z\xdcg\x1f\xb63\x90\x97i\x02s\xcag\xe5\x91\xfb\x11\xe6\x19\xeeX[\xc0\xba\xcfQ\x14\xe0\xc5\x95\xc50\x00\x00\x80\x01\x00\x00\x80\x00\x00\x00\x80\x02\x00\x00\x80\x00\x01\x01+\xa0\x12\x00\x00\x00\x00\x00\x00"\x00 y}\xb8v\x98\\\xfd\x8ah\xef\xeb\xca,1\x00\xcc\x17\xe7\x18|\x06\r\x8e7\xb6\xfe?\xa8\xbf<\xc2\xd5\x01\x03\x04\x01\x00\x00\x00\x01\x05GR!\x02\x83\xedx@\x12\xf8j\xefH#\x7f\xac\xa0\x86\xdb\xa8\xe6K\x17_/\x87\xdf\x8e\x8a\xa3s\x8c\x7f\xd28\xaf!\x03V\xcd\x14+{\xa2\xa5\xb4\xe4\xdc)\xd8\xedi\x1b\xcf"\xcb\xbdw\x049Ow\x14\xb1\r\xd3$\x0b\x9c\x05R\xae"\x06\x02\x83\xedx@\x12\xf8j\xefH#\x7f\xac\xa0\x86\xdb\xa8\xe6K\x17_/\x87\xdf\x8e\x8a\xa3s\x8c\x7f\xd28\xaf\x1c\xe6P"\x990\x00\x00\x80\x01\x00\x00\x80\x00\x00\x00\x80\x02\x00\x00\x80\x01\x00\x00\x00\x00\x00\x00\x00"\x06\x03V\xcd\x14+{\xa2\xa5\xb4\xe4\xdc)\xd8\xedi\x1b\xcf"\xcb\xbdw\x049Ow\x14\xb1\r\xd3$\x0b\x9c\x05\x1c\xe0\xc5\x95\xc50\x00\x00\x80\x01\x00\x00\x80\x00\x00\x00\x80\x02\x00\x00\x80\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x01GR!\x02\x8a\xb6:e\x88\xafo\xb9*\x901\xd5\xed\x13D\xaf\xce\x80\xbf\xf9\x1a\x13D\xac_6gL\xdd\x01\xf2E!\x03\xb3\xb6\xc8\x13\x11kM\xb0GK[o\x8e\x16^\x90\xbc\x82\xf6\xb5^\xbd\xfc\x97y\x17\x03\xa9\xe0w\x840R\xae"\x02\x03\xb3\xb6\xc8\x13\x11kM\xb0GK[o\x8e\x16^\x90\xbc\x82\xf6\xb5^\xbd\xfc\x97y\x17\x03\xa9\xe0w\x840\x1c\xe6P"\x990\x00\x00\x80\x01\x00\x00\x80\x00\x00\x00\x80\x02\x00\x00\x80\x01\x00\x00\x00\x01\x00\x00\x00"\x02\x02\x8a\xb6:e\x88\xafo\xb9*\x901\xd5\xed\x13D\xaf\xce\x80\xbf\xf9\x1a\x13D\xac_6gL\xdd\x01\xf2E\x1c\xe0\xc5\x95\xc50\x00\x00\x80\x01\x00\x00\x80\x00\x00\x00\x80\x02\x00\x00\x80\x01\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00')
+        ur = UR(data_type, data)
+        encoder = UREncoder(ur, _max, first_seq_num=8044)
+
+        # hardcode created parts
+        arbitrary_parts = []
+        arbitrary_parts.append(b'UR:CRYPTO-PSBT/8045-11/LPCFCTJNBDCFAAASCYJKGHYTJKHDHYMHFRUTASRDCKTLTKMTFDAXLNJPBKYTWDASCYWEWEASPYROMETTCFRLNTZSRFLKETFMFNEOHFHKHHWNSNCERFOYNTOLCSMTTKHLVASEGYFXURGUAATLLNQZZMPYBZRPKSSGSOGSRFTLBKCSFHBKNSYKRPCFWZGEMNDPGOEEHYHPDAZOKSIMTAQZNYKNCFLTNDYLME')
+        arbitrary_parts.append(b'UR:CRYPTO-PSBT/8047-11/LPCFCTJLBDCFAAASCYJKGHYTJKHDHYAECPLACXREEOZTMSIDFHHSHPFMGDSKPEEEIYNDWDVTVTGESOTYUTRHFPCKKKIADATKVOAYDPWPKIAMBTMNEMRPZECAPDNESELNASEHRLKBASGRVYLTWTPKESMKHEFSPKDKLDTDKEPYUELFCSDAPDYKMKRLOENSOYWFCMHEHNLNUYRKBTJZKTWNOETLHDRDMEBYPR')
+        arbitrary_parts.append(b'UR:CRYPTO-PSBT/8048-11/LPCFCTJOBDCFAAASCYJKGHYTJKHDHYPETOAERNYTCYMUFYPSHERPIHGSUTLYWFFECLAXPRRPSPBWEOINGWFTWNJSFMVDCLKKVDRDDWQDCNHDGTYTGUHKYTPDZSQDWFEODEJLIESOJTURAOFPWFTYWFTYZELOLAFLGRUYJTMNCMUEMHRFLFKORLHYRYKEMTKKCHAXPDVTKTLRDYCEVAGDCPNLDYDAWPPLLA')
+        arbitrary_parts.append(b'UR:CRYPTO-PSBT/8049-11/LPCFCTJSBDCFAAASCYJKGHYTJKHDHYPETOLARSYTCYBWFYPSHEENIOGSUTADWZFECLAXQDRPSPBWBYJEGTPFFLGRHPJLMNCMHYMHRFLFYNREHYRYZTMSKKCHAXPTVTKTLRDYGMPLCPAOAXQDRPSPBWBYJEGTPFFLGRHPJLMNCMHYMHRFLFYNREHYRYZTMSKKCHAXPTVTKTLRDYCEVAGDCPNLDYLOKNCXPR')
+        arbitrary_parts.append(b'UR:CRYPTO-PSBT/8050-11/LPCFCTJPBDCFAAASCYJKGHYTJKHDHYAEAEAEAEAEAEAECPAMAXHFSNBBDNKGOEONQZVEUODTTPWEINCWTKCPSBRYKTAAESGWKTBBPABTTEDKBDNSAHCEVTSKMDSKDYAEAELAADAEAELAAEAEAELAAOAEAELAADAEAEAEAEAEAEAEAEAEADADFLGMCLAOLERPFTIHLOPEJLRHDRMHEHTLWEBWFYNTWTTNOS')
+        arbitrary_parts.append(b'UR:CRYPTO-PSBT/8060-11/LPCFCTKEBDCFAAASCYJKGHYTJKHDHYAEAEAEAEAEAEAECPAMAXHFSNBBDNKGOEONQZVEUODTTPWEINCWTKCPSBRYKTAAESGWKTBBPABTTEDKBDNSAHCEVTSKMDSKDYAEAELAADAEAELAAEAEAELAAOAEAELAADAEAEAEAEAEAEAEAEAEADADFLGMCLAOLERPFTIHLOPEJLRHDRMHEHTLWEBWFYHFKSFYZE')
+        arbitrary_parts.append(b'UR:CRYPTO-PSBT/8061-11/LPCFCTKIBDCFAAASCYJKGHYTJKHDHYASWKADAEAEAEAEAEAECPAECXJSAODAHHPEHDOXEHAXRKGAHKOYVWBTASGELSIDLRMTCTKKKNDNMDKKHLTYEHZOCTWKADAEAEAEAEAEAECPAECXROEYPMWFRHWDTDLAUYJNJKDPHHWKTLYLCYFDPLWLRNFRKTROFZAMTOBEIONNFEDEWKADAEAEAEAEAEBDBYLTBZ')
+        arbitrary_parts.append(b'UR:CRYPTO-PSBT/8062-11/LPCFCTKBBDCFAAASCYJKGHYTJKHDHYHKAAAMJOJKIDJYZMADAEZCHNADAOAEAEAEADMHINJKIHHPUYCLFLBGDAZOZCCEFTONEEUEFSCWGWAMEOCHLEEYTOSPQDDRBGLBIAAEAEAEAEAEZCZMZMZMATWKADAEAEAEAEAEAECPAECXDYQZKIPSCSCFGMBNSOAXSBZMDLTKTALYPDURZELOMWKKATURCFVTFZ')
+        arbitrary_parts.append(b'UR:CRYPTO-PSBT/8071-11/LPCFCTLTBDCFAAASCYJKGHYTJKHDHYFZAMHKPRZCCTYNHGRTBSTKATGTURADTIFECPWDLTKISPHYGYSGLELGUYRKJENDCLDNETPLPTPRTKTAFGKGMKBNLAJSPLYNRYLDSOHYFDHYCPAOZEGSFDEYGUMDGRJLLOGDMWPDWNPARKCPDRJPIHLBRSSNOTEMTSINSTTPWTJEGEVYMUVDFLHYWTCFKNIDURZELG')
+        arbitrary_parts.append(b'UR:CRYPTO-PSBT/8073-11/LPCFCTLDBDCFAAASCYJKGHYTJKHDHYAEAEAEAEAEAEAECPAMAXHFSNBBDNKGOEONQZVEUODTTPWEINCWTKCPSBRYKTAAESGWKTBBPABTTEDKBDNSAHCEVTSKMDSKDYAEAELAADAEAELAAEAEAELAAOAEAELAADAEAEAEAEAEAEAEAEAEADADFLGMCLAOLERPFTIHLOPEJLRHDRMHEHTLWEBWFYHGKBWNAX')
+        arbitrary_parts.append(b'UR:CRYPTO-PSBT/8074-11/LPCFCTLEBDCFAAASCYJKGHYTJKHDHYTADSLNGUJKBSNDOSHDNETOCXUECNLRKSTKHTJLSBBKPMSBPLWDKOKNPKSBIOFPMKWNHNHPZOUTATBSNLSOPYKTRKNLRERHJTPEDKMYTTHFBZKPVSBNUYRPRHDLYKBADAFTSWHSWFHSNBDNDYMHEOFECPDEPYRHMYRKGEZMHSTOHLRPDLBEKNRDFDKNGMRTLEOLRS')
+        arbitrary_parts.append(b'UR:CRYPTO-PSBT/8075-11/LPCFCTLUBDCFAAASCYJKGHYTJKHDHYASWKADAEAEAEAEAEAECPAECXJSAODAHHPEHDOXEHAXRKGAHKOYVWBTASGELSIDLRMTCTKKKNDNMDKKHLTYEHZOCTWKADAEAEAEAEAEAECPAECXROEYPMWFRHWDTDLAUYJNJKDPHHWKTLYLCYFDPLWLRNFRKTROFZAMTOBEIONNFEDEWKADAEAEAEAEAENDSBYNCF')
+        arbitrary_parts.append(b'UR:CRYPTO-PSBT/8077-11/LPCFCTLGBDCFAAASCYJKGHYTJKHDHYRPSFHEKIKOIYRDGSLBGDAAAEAEAEAEAEAECPAECXAEBWMNSTKIBKFLHFVTATSSOXMKNNYLTKEOBKJZDSHETACTSOMERPSGJKFXZOJLCFWKADAEAEAEAEAEAECPAECXRKZSOSQDLKVWSTQDSAHKVWLDPRBNMSJLJLHDBNKGHKSRFRIMLYLTDWBKESDNKPVTCPSNSN')
+        arbitrary_parts.append(b'UR:CRYPTO-PSBT/8078-11/LPCFCTMNBDCFAAASCYJKGHYTJKHDHYPEAXAXKTKSDIHGWPRTNYGORYVOKKNTFXHLKIGHSODNHLFSWSWSMHFYVLMDBYETPLPYSTDIWSJKLEWECEGAKPAEFMPFPTWSFSLELNBYDPRHSRGTFDMUZEOYLNJPGTDIBBPLDRCLWNTYBNFTRLESGLDARODMMOCENBJKCHHEHSAMUYRKBTWPKPWNOEGOHKNTDIVTAO')
+        arbitrary_parts.append(b'UR:CRYPTO-PSBT/8079-11/LPCFCTMYBDCFAAASCYJKGHYTJKHDHYAEAEAEAEAEAEAECPAMAXHFSNBBDNKGOEONQZVEUODTTPWEINCWTKCPSBRYKTAAESGWKTBBPABTTEDKBDNSAHCEVTSKMDSKDYAEAELAADAEAELAAEAEAELAAOAEAELAADAEAEAEAEAEAEAEAEAEADADFLGMCLAOLERPFTIHLOPEJLRHDRMHEHTLWEBWFYPERPKBNB')
+        arbitrary_parts.append(b'UR:CRYPTO-PSBT/8080-11/LPCFCTMHBDCFAAASCYJKGHYTJKHDHYETFTTAEEBAREECFGBZQZEOJNASAETLUYEEEMEHWZCPHNTYWERLOSLYMUEEADWFKTGHMTOLSWHGSNJECKFEIMQDJKJOBYTBWKZMLFMWRKOLZMHKRTLFJPJKDWTPFMDPCXWSGLYKPDGMVAKSOXGHFNKICHADBAWTATDISPGMKBMWRFSSIDIYMNKBGHJYHTMHSNSGHL')
+
+        # dinamically creates the same hardcoded parts above
+        arbitrary_parts2 = []
+        arbitrary_parts2.append(encoder.next_part())
+        encoder.next_part() # miss 1
+        for i in range(4):
+            arbitrary_parts2.append(encoder.next_part())
+        for i in range(9):
+            encoder.next_part() # miss 9
+        for i in range(3):
+            arbitrary_parts2.append(encoder.next_part())
+        for i in range(8):
+            encoder.next_part() # miss 8
+        arbitrary_parts2.append(encoder.next_part())
+        encoder.next_part() # miss 1
+        for i in range(3):
+            arbitrary_parts2.append(encoder.next_part())
+        encoder.next_part() # miss 1
+        for i in range(4):
+            arbitrary_parts2.append(encoder.next_part())
+
+        # convert to uppercase binary as arbitrary_parts
+        for i, elem in enumerate(arbitrary_parts2):
+            arbitrary_parts2[i] = elem.encode().upper()
+
+        assert(arbitrary_parts == arbitrary_parts2)
+
+        decoder = URDecoder()
+        for part in arbitrary_parts:
+            decoder.receive_part(part)
+
+        assert(decoder.is_complete())
+        assert(decoder.is_success())
+        assert(decoder.result.cbor == data)
+
+    def test_ur_multipart_crypto_psbt(self):
+        TEST_PARTS_FORMAT_MULTIPART_UR = [
+        "UR:CRYPTO-PSBT/2-8/LPAOAYCFADCYCYAMGRMSWLHDDKPLKOONCMSWQDAMPAHLVLOYGLAEAEAEAEAEZCZMZMZMAOKEFHHLAHAEAEAEAECMAEBBDLEEPKTPCPNYDE",
+        "UR:CRYPTO-PSBT/1-8/LPADAYCFADCYCYAMGRMSWLHDDKHKADCHJOJKIDJYZMADAEJSAOAEAEAEADTKFNHDSRDTLFPLCXGDLOTARYGAWMNDAOPSURGTFSWMWKINVA",
+        "UR:CRYPTO-PSBT/3-8/LPAXAYCFADCYCYAMGRMSWLHDDKCEWTBKGUPFGOOEMENBFTKIFEWTOLMKLUGMLAMTMKAEAEAEAEAECMAEBBVAIMZEZMSRLSMNJSEYLANEGY",
+        "UR:CRYPTO-PSBT/4-8/LPAAAYCFADCYCYAMGRMSWLHDDKWTOEKGATVLPFBAUEIMVSVYHNAEAEAEAEAEADADCTAEVYYKAHAEAEAEAECMAEBBTISSOTWSASKEISUOLD",
+        "UR:CRYPTO-PSBT/5-8/LPAHAYCFADCYCYAMGRMSWLHDDKWLMSRPWLNNESKBGYMYVLVECYBYLKOYCPAMAOVDPYDAEMRETYNNMSAXASPKVTJTNNGAWFJZVYCHTBFXAX",
+        "UR:CRYPTO-PSBT/6-8/LPAMAYCFADCYCYAMGRMSWLHDDKSOZERKTYGLSPVTTTSFNBQZYTSRCFCSJKSKTNBKGHAEAELAADAEAELAAEAEAELAAEAEAEAEAESTWNCSTL",
+        "UR:CRYPTO-PSBT/7-8/LPATAYCFADCYCYAMGRMSWLHDDKAEAEAEAECPAOAXHLGAWPSNGHTIASNNFXIOIDKTSTOLTYIDHLHSCAPDLEHLWKNDYTGYKNKTMEVLTDQZHN",
+        "UR:CRYPTO-PSBT/8-8/LPAYAYCFADCYCYAMGRMSWLHDDKOSKTONCSJKSKTNBKGHAEAELAADAEAELAAEAEAELAADAEAEAEAEAEAEAEAEAEAEAEAEAEAEAEFXKTBTBB",
+        ]
+
+        decoder = URDecoder()
+
+        for part in TEST_PARTS_FORMAT_MULTIPART_UR:
+            decoder.receive_part(part)
+
+        assert(decoder.is_complete())
+        assert(decoder.is_success())
+        assert(decoder.result.cbor.find(b'psbt') > -1)
+
+    def test_fountain_encoder_nominal_frag_lenght(self):
+        test_values = [
+            # message_len, min_frag_len, max_frag_len
+            (282, 10, 10),
+            (111, 9, 12),
+            (33, 2, 1),
+        ]
+
+        for v in test_values:
+            value = FountainEncoder.find_nominal_fragment_length(v[0],v[1],v[2])
+
+            # should respect min / max frag_len
+            if v[1] <= v[2]:
+                assert value >= v[1]
+            assert value <= v[2]
 
 if __name__ == '__main__':
     if unittest != None:
